@@ -1,97 +1,124 @@
-from huggingface_hub import HfApi
-import pprint as pp
-import os
 import argparse
-import datetime
 import csv
+import os
 import time
 from datetime import datetime
-from dotenv import load_dotenv
-import requests
-#this no longer works, keeping to revamp later
-'''
-def get_models(num_models=5):
-    models=api.list_models()
-    return_data=list(islice(models,num_models))
-    model_data=list()
-    for i in return_data:
-        model_data.append(i.__dict__)
-    return model_data
-'''
-def get_models_since(start:int):
-    #first model upload timestamp: 1646263744
-    models=api.list_models(sort="created_at",direction=-1,full=True,cardData=False,fetch_config=False)
-    model_data=list()
-    i=0
-    for m in models: 
+
+from huggingface_hub import HfApi
+from huggingface_hub.utils import HfHubHTTPError
+
+
+def get_models_since(start: int, filters, cardData: bool):
+    # first model upload timestamp: 1646263744
+    # for recordkeeping and minimizing redundant future scrapes
+    # future me here, I need to do a full rescrape to see what got deleted anyways
+    current_time = int(datetime.now().timestamp())
+    if args.filters:
+        dump_path = os.path.abspath(
+            os.path.join(
+                os.getcwd(),
+                args.directory,
+                f"{'-'.join(args.filters)}-model_metadata_{current_time}.csv",
+            )
+        )
+    else:
+        dump_path = os.path.abspath(
+            os.path.join(
+                os.getcwd(), args.directory, f"model_metadata_{current_time}.csv"
+            )
+        )
+
+    models = iter(
+        api.list_models(
+            filter=filters,
+            sort="created_at",
+            full=True,
+            cardData=args.cardData,
+            fetch_config=False,
+        )
+    )
+    first_model = True
+    model_data = []
+    counter = 0
+    total_written=0
+    while True:
         try:
-            model=m.__dict__
-            if(int(model['created_at'].timestamp())<start):
+            model = next(models).__dict__
+            if int(model["created_at"].timestamp()) < start:
                 break
             model.pop("siblings")
-            model.pop("cardData")
-            #this is a way to get accurate creation dates, since huggingface didn't always track it themselves.
-            #but also the API hates it currently
-            #if(str(model["created_at"])=="2022-03-02 23:29:04+00:00"):
-                #might not be perfectly accurate but close enough
-            #    real_created_at=api.list_repo_commits(model["id"])[-1].__dict__
-            #    model["created_at"]=real_created_at["created_at"]
-
             model_data.append(model)
-            #time.sleep(1)
+            if first_model:
+                with open(dump_path, "w", newline="", encoding="utf-8") as f:
+                    headers = model.keys()
+                    writer = csv.DictWriter(f, fieldnames=headers)
+                    writer.writeheader()
+                first_model = False
+                print("sucessfully wrote headers")
+            counter += 1
+            if counter > (args.ratelimit*95):
+                total_written+=counter
+                print(
+                    f"hit internal rate, writing  {len(model_data)} models and waiting, {total_written} in total written"
+                )
+                with open(dump_path, "a", newline="", encoding="utf-8") as f:
+                    writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
+                    writer.writerows(model_data)
+                    model_data = []
+                    time.sleep(60)
+                counter = 0
+        except HfHubHTTPError as e:
+            print(e)
+            print(f"hit rate limit, writing  {len(model_data)} models and waiting")
+            with open(dump_path, "a", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
+                writer.writerows(model_data)
+                model_data = []
+                time.sleep(180)
+        except StopIteration:
+            print("hit end of generator, writing remaining models")
+            with open(dump_path, "a", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
+                writer.writerows(model_data)
+            break
         except Exception as e:
-            print(f"Error: {e}")
-    
-    #for recordkeeping and minimizing redundant future scrapes
-    current_time=int(datetime.now().timestamp())
-    dump_path = os.path.abspath(os.path.join(os.getcwd(),"hf_files",f"model_metadata_{current_time}.csv"))
-    try:
-        with open(dump_path,"w",newline='',encoding='utf-8') as f:
-            headers=model_data[0].keys()
-            print(headers)
-            writer=csv.DictWriter(f,fieldnames=headers)
-            writer.writeheader()
-            writer.writerows(model_data)
-    except Exception as e:
-        print(f"Error: {e}")
-    else:
-        print(f"Successful write to {dump_path}")
-        
+            print(f"Error: {e}\n ---------------")
 
 
-
-
-def get_org_members(org):
-    members = api.list_organization_members(org)
-    member_data=list()
-    print(next(members).num_likes)
-    for i in members:
-        member_data.append(i.__dict__)
-    return member_data
-
-
-############ Does NOT have the links to github, what is num_discussions??#####
-def get_user_info(user):
-    pp.pprint(api.get_user_overview(user))
-
-
-def get_user_gh(user):
-    from bs4 import BeautifulSoup
-    source=requests.get(f"https://huggingface.co/{user}")
-    sourcehtml=source.text
-    soup = BeautifulSoup(sourcehtml, "html.parser")
-    step1= soup.find(class_="SVELTE_HYDRATER", attrs={"data-target":"UserProfile"})
-    step2=dict(step1.attrs)
-    import json
-    finaldict=json.loads(step2['data-props'])
-    print(finaldict.keys())
-    pp.pprint(finaldict)
-
-
-
-if(__name__=="__main__"):
-    args=parser.parse_args()
-    api=HfApi()
-    parser=argparse.ArgumentParser()
-    parser.add_argument("-t", "--timestamp", default=1646263744, help="Unix timestamp that the scraper will stop at. Defaults to first timestamp created at 1646263744")
-    get_models_since(int(args.timestamp))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    api = HfApi()
+    parser.add_argument(
+        "-t",
+        "--timestamp",
+        default=1646263744,
+        help="Unix timestamp that the scraper will stop at. Defaults to first timestamp created at 1646263744",
+    )
+    parser.add_argument(
+        "-f",
+        "--filters",
+        type=str,
+        nargs="*",
+        default=None,
+        help="tags to filter the model by",
+    )
+    parser.add_argument(
+        "--cardData",
+        action="store_true",
+        help="If model card data should be included in return value, defaults to false unless added as a flag",
+    )
+    parser.add_argument(
+        "-d",
+        "--directory",
+        default="hf_files/model_metadata",
+        help="directory to send output to",
+    )
+    parser.add_argument(
+        "-r",
+        "--ratelimit",
+        type=int,
+        default=500,
+        help="huggingface api rate limit per 5 minutes, defaults to 500",
+    )
+    args = parser.parse_args()
+    get_models_since(int(args.timestamp), args.filters, args.cardData)

@@ -34,7 +34,7 @@ def txt_chunk():
         with open(dump_path, 'a') as f:
             for id in model_subset:
                 f.write(id)
-    print(f"{math.ceil(len(model_ids)/args.size)} new files cointaining {len(model_ids)} ids")
+    print(f"{math.ceil(len(model_ids)/args.size)} new files containing {len(model_ids)} ids")
 
 def json_chunk():
     model_path=os.path.abspath(os.path.join(os.getcwd(),args.file))
