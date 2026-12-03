@@ -3,6 +3,7 @@ import csv
 import json
 import os
 import re
+import pandas as pd
 import time
 from datetime import datetime
 
@@ -18,7 +19,8 @@ api = HfApi(token=os.getenv("HF_TOKEN"))
 
 def get_repo_posts(repo_name, dump_path, weird_path):
 
-    global ratelimitcounter
+    #
+    # global ratelimitcounter
     if ratelimitcounter <= 5:
         time.sleep(300)
         ratelimitcounter = args.ratelimit
@@ -197,7 +199,8 @@ def main():
     global weird_path
     #TODO: replace this method with dynamically naming. find the most recent/largest file, 
     i, j = [int(s) for s in re.findall(r"\d+", filename)]
-
+    terms = pd.read_csv(args.file)["id"].tolist()
+    
     dump_path = os.path.abspath(
         os.path.join(
             os.getcwd(),

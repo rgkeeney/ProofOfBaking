@@ -1,4 +1,5 @@
 hf_files/*
+run_logs/*
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

@@ -2,16 +2,18 @@ import argparse
 import csv
 import os
 import time
-from datetime import datetime
+import traceback
 
+from datetime import datetime
 from huggingface_hub import HfApi
-from huggingface_hub.utils import HfHubHTTPError
+from huggingface_hub.utils import HfHubHTTPError, logging
 
 
 def get_models_since(start: int, filters, cardData: bool):
     # first model upload timestamp: 1646263744
     # for recordkeeping and minimizing redundant future scrapes
     # future me here, I need to do a full rescrape to see what got deleted anyways
+    logging.set_verbosity_error()
     current_time = int(datetime.now().timestamp())
     if args.filters:
         dump_path = os.path.abspath(
@@ -40,13 +42,14 @@ def get_models_since(start: int, filters, cardData: bool):
     first_model = True
     model_data = []
     counter = 0
-    total_written=0
-    while True:
+    total_written = 0
+    for modelret in models:
         try:
-            model = next(models).__dict__
+            model = modelret.__dict__
             if int(model["created_at"].timestamp()) < start:
                 break
             model.pop("siblings")
+            model.pop("eval_results",None)
             model_data.append(model)
             if first_model:
                 with open(dump_path, "w", newline="", encoding="utf-8") as f:
@@ -56,20 +59,22 @@ def get_models_since(start: int, filters, cardData: bool):
                 first_model = False
                 print("sucessfully wrote headers")
             counter += 1
-            if counter > (args.ratelimit*95):
-                total_written+=counter
+            if counter > (args.ratelimit * 95):
+                total_written += counter
                 print(
-                    f"hit internal rate, writing  {len(model_data)} models and waiting, {total_written} in total written"
+                    f"hit internal rate, writing models and waiting, {total_written} in total written"
                 )
+
                 with open(dump_path, "a", newline="", encoding="utf-8") as f:
                     writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
                     writer.writerows(model_data)
                     model_data = []
-                    time.sleep(60)
+                time.sleep(60)
                 counter = 0
+
         except HfHubHTTPError as e:
             print(e)
-            print(f"hit rate limit, writing  {len(model_data)} models and waiting")
+            print(f"hit huggingface error, writing  {len(model_data)} models and waiting")
             with open(dump_path, "a", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
                 writer.writerows(model_data)
@@ -82,7 +87,12 @@ def get_models_since(start: int, filters, cardData: bool):
                 writer.writerows(model_data)
             break
         except Exception as e:
-            print(f"Error: {e}\n ---------------")
+            print(f"-------- Error ---------------\n")
+            traceback.print_exc()
+    with open(dump_path, "a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=model_data[0].keys())
+        writer.writerows(model_data)
+    print("scrape successful")
 
 
 if __name__ == "__main__":
@@ -93,7 +103,7 @@ if __name__ == "__main__":
         "--timestamp",
         default=1646263744,
         help="Unix timestamp that the scraper will stop at. Defaults to first timestamp created at 1646263744",
-    )
+    ) 
     parser.add_argument(
         "-f",
         "--filters",
